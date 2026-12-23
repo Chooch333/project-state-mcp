@@ -743,6 +743,7 @@ async function getProjectState(supabase: SupabaseClient, args: Args): Promise<st
 // ─────────────────────────────────────────────────────────
 
 async function searchState(supabase: SupabaseClient, args: Args): Promise<string> {
+  const startedAt = Date.now();
   const query: string = args.query;
   if (!query?.trim()) throw new Error('query is required');
 
@@ -773,58 +774,39 @@ async function searchState(supabase: SupabaseClient, args: Args): Promise<string
   const idToSlug = new Map<string, string>();
   (projectRows ?? []).forEach((p: any) => idToSlug.set(p.id, p.slug));
 
-  const allowed = (t: string) => !entityTypes || entityTypes.includes(t);
-  const results: any[] = [];
-
-  const runSearch = async (
-    entityType: string,
-    table: string,
-    selectFields: string,
-    orderField: string
-  ) => {
-    if (!allowed(entityType)) return;
-
-    let q = supabase.from(table).select(`${selectFields}, embedding, tags, project_id, created_at`);
+  // The path search_rank replaced: closeness of the newest 200 rows of one table. Used only
+  // when search_rank fails for that table.
+  const newest200 = async (t: SearchTable) => {
+    let q = supabase.from(t.table).select(t.fields + ', embedding, project_id');
     if (projectId) q = q.eq('project_id', projectId);
 
-    const { data, error } = await q.order(orderField, { ascending: false }).limit(200);
-    if (error) throw new Error(`${entityType} search: ${error.message}`);
-    if (!data) return;
+    const { data, error } = await q.order(t.orderField, { ascending: false }).limit(200);
+    if (error) throw new Error(t.entityType + ' search: ' + error.message);
 
-    for (const row of data) {
-      let score = 0;
+    return ((data ?? []) as any[]).map((row) => {
       if (hasEmbedding && row.embedding) {
-        score = cosineSimilarity(queryEmbedding!, parseEmbedding(row.embedding));
-      } else {
-        const content = extractContent(entityType, row);
-        const lowerQ = query.toLowerCase();
-        score = content.toLowerCase().includes(lowerQ) ? 0.5 : 0.0;
+        return { id: row.id, similarity: cosineSimilarity(queryEmbedding!, parseEmbedding(row.embedding)) };
       }
-      if (score > 0.3) {
-        const { embedding, project_id, ...rest } = row;
-        results.push({
-          entity_type: entityType,
-          project_slug: idToSlug.get(project_id) ?? project_id,
-          similarity: Number(score.toFixed(4)),
-          ...rest,
-        });
-      }
-    }
+      const content = extractContent(t.entityType, row);
+      return { id: row.id, similarity: content.toLowerCase().includes(query.toLowerCase()) ? 0.5 : 0.0 };
+    });
   };
 
-  await Promise.all([
-    runSearch('decision', 'decisions', 'id, display_id, title, rationale, alternatives_considered, source, decided_at', 'decided_at'),
-    runSearch('assumption', 'assumptions', 'id, display_id, statement, alternatives, status, source', 'created_at'),
-    runSearch('blocker', 'blockers', 'id, display_id, question, context, answer, resolved_at, source', 'created_at'),
-    runSearch('next_move', 'next_moves', 'id, display_id, description, priority, estimated_effort, completed_at, source', 'created_at'),
-    runSearch('plan', 'plans', 'id, title, status, source', 'created_at'),
-    runSearch('snapshot', 'status_snapshots', 'id, display_id, narrative, source', 'created_at'),
-    runSearch('note', 'notes', 'id, display_id, content, topic, promoted_to_entity, promoted_to_id, source', 'created_at'),
-    runSearch('lesson', 'lessons', 'id, display_id, situation, lesson, applies_to, severity, source', 'created_at'),
-  ]);
+  const found = await searchEveryRecord(supabase, {
+    query,
+    queryVector: toPgVector(queryEmbedding),
+    projectId,
+    entityTypes,
+    limit,
+    newest200,
+    closeness: (embedding) => cosineSimilarity(queryEmbedding!, parseEmbedding(embedding)),
+  });
 
-  results.sort((a, b) => b.similarity - a.similarity);
-  const top = results.slice(0, limit);
+  const top = found.rows.map(({ entity_type, project_id, ...rest }) => ({
+    entity_type,
+    project_slug: idToSlug.get(project_id) ?? project_id,
+    ...rest,
+  }));
 
   // Count results by project for cross-project searches
   const projectCounts: Record<string, number> = {};
@@ -836,6 +818,10 @@ async function searchState(supabase: SupabaseClient, args: Args): Promise<string
     query,
     scope: args.project_slug ? { project_slug: args.project_slug } : { all_projects: true },
     method: hasEmbedding ? 'semantic' : 'keyword-fallback',
+    rows_searched: found.rowsSearched,
+    search_mode: found.searchMode,
+    ...(found.notices.length > 0 ? { notices: found.notices } : {}),
+    took_ms: Date.now() - startedAt,
     result_count: top.length,
     project_counts: projectCounts,
     results: top,
