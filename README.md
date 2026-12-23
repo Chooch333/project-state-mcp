@@ -150,6 +150,6 @@ project-state-mcp/
 
 ## Known limitations
 
-- No full-text search yet. Add pg_trgm + indexes on `statement`, `title`, `content` if needed.
+- `search_state` compares a query with every saved row, by meaning and by exact words (`09-search-rank.sql`, `lib/search.ts`). If that database function fails for a table, that table falls back to its newest 200 rows and the reply says so.
 - No pagination on list endpoints. Fine for dozens of rows per project; revisit at hundreds.
 - `list_projects` returns everything every call. Fine today, revisit when scale matters.
