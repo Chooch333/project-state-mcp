@@ -48,7 +48,7 @@ Six principles govern how the system behaves. These are not optional polish; the
 
 **Overview tools** — get_project_dashboard for fast "how is X going" queries (fixed shape, cheap to call). get_project_state for the full dump when you need a complete picture. get_activity for "what happened in the last week" chronological timelines.
 
-**Search tools** — search_state for semantic search ("find things about X"). find_by_tags for exact and fuzzy tag retrieval. list_tags to see what tags exist. Both require explicit scope.
+**Search tools** — search_state to find things about X, by meaning and by exact words. It compares the question with every saved row, not just recent ones, and marks a decision that a newer one is recorded as replacing (no mark means no recorded replacement, not that it still stands). find_by_tags for exact and fuzzy tag retrieval. list_tags to see what tags exist. Both require explicit scope.
 
 **Write tools** — add_note for low-friction capture. promote_note to convert a note into a structured entity. log_decision, add_assumption, add_blocker, add_next_move, add_lesson, write_plan, write_status_snapshot for direct structured writes. All accept optional timestamp overrides for retroactive logging.
 
