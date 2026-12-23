@@ -34,7 +34,7 @@ When you're about to start a new piece of thinking and there's any chance you've
 
 > Search state for "authentication" or anything related to user identity in Family Trip App.
 
-`search_state` runs semantic search across decisions, assumptions, blockers, next moves, notes, lessons, snapshots, and plans. It finds by meaning, not keyword match — "user identity" will surface a blocker that asked about "family members' distinct accounts" even though no word overlaps.
+`search_state` compares your question with every saved decision, assumption, blocker, next move, note, lesson, snapshot, and plan, however old. It marks a decision that a newer one is recorded as replacing and lists the newer one first; no mark means no recorded replacement, not that it still stands. It finds by meaning, and a rare exact word (a name, a setting) lifts the rows that hold it — "user identity" will surface a blocker that asked about "family members' distinct accounts" even though no word overlaps.
 
 ---
 
