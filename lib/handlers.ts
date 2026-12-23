@@ -15,6 +15,7 @@ import {
   nightLog,
 } from './overnight';
 import { checkin, closeThread, listOpenThreads } from './threads';
+import { searchEveryRecord, SearchTable } from './search';
 
 type Args = Record<string, any>;
 
