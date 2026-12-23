@@ -69,7 +69,7 @@ export const TOOLS = [
   },
   {
     name: 'search_state',
-    description: 'Semantic search across project-state content. Returns the most relevant rows by meaning, not just keyword match. SCOPE: you must pass project_slug to search within one project, or all_projects=true to explicitly search across every project. Omitting both is an error — this prevents accidental cross-project leakage. Each result row includes project_slug so you can see which project it came from.',
+    description: 'Search project-state content by meaning and by exact words. Compares the query with every saved row in scope, not just recent ones, so old records are found; a row holding a rare word from the query (a name, a setting, a code) ranks up. Results sort by score (similarity plus a small word bonus); similarity is closeness of meaning alone. The reply says how many rows each table searched (rows_searched) and whether each was searched in full (search_mode: full, or newest-200 when a table fell back). A decision that a newer one is recorded as replacing comes back with replaced: true and replaced_by, below its replacement: use the replacement. No mark means no recorded replacement, not that it still stands. SCOPE: you must pass project_slug to search within one project, or all_projects=true to explicitly search across every project. Omitting both is an error — this prevents accidental cross-project leakage. Each result row includes project_slug so you can see which project it came from.',
     inputSchema: {
       type: 'object',
       properties: {
