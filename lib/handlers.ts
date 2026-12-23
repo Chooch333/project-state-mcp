@@ -2505,7 +2505,7 @@ async function describeCapabilities(supabase: SupabaseClient, _args: Args): Prom
 
   const tool_categories = {
     overview: 'Use get_project_dashboard for "how is X going" queries (fast, fixed-shape). Use get_project_state for full dumps. Use get_activity for "what happened" timelines.',
-    search: 'search_state for semantic search ("find things about X"). find_by_tags for exact/fuzzy tag retrieval. list_tags to see what tags exist. Both require scope (project_slug or all_projects).',
+    search: 'search_state to find things about X, by meaning and by exact words, across every saved row and not just recent ones; it marks a decision that a newer one is recorded as replacing (no mark means no recorded replacement, not that it still stands). find_by_tags for exact/fuzzy tag retrieval. list_tags to see what tags exist. Both require scope (project_slug or all_projects).',
     write_capture: 'add_note for low-friction capture. promote_note to convert a note into a structured entity. log_decision, add_assumption, add_blocker, add_next_move, add_lesson, write_plan, write_status_snapshot for direct structured writes.',
     update_lifecycle: 'update_assumption (status change), resolve_blocker, complete_next_move, update_plan_status, update_plan_content (creates revision), supersede_decision (replaces an old decision).',
     update_fill_gaps: 'update_change_reason fills in a missing reason on a supersession. update_provenance fills in missing provenance on a decision or plan. add_tags appends tags.',
