@@ -3,8 +3,8 @@
 // GET /api/heartbeat — unauthenticated, read-only, no tool or MCP surface. The cbrain
 // stack checker (cbrain services/api/cron/stack-status.ts, every 15 min) reads it with
 // its URL heartbeat check, so it can watch the Claude-run pieces without a Project State
-// login of its own. It answers with timestamps, booleans and one result word ONLY —
-// never titles, text or ids.
+// login of its own. It answers with timestamps, counts, booleans and one result word ONLY —
+// never titles, text, slugs or ids.
 //
 //   { ok, checked_at, db_ok,
 //     rules_inspector: { last_walk },   newest punch_checkpoints.created_at, agent='inspector'
@@ -12,32 +12,48 @@
 //                                       (or the newest repairer-authored punch note, if later —
 //                                       runs before Build 27.1 left only notes)
 //     night_runner:    { last_night, last_result },  newest night_runs row
-//     expert_ce:       { last_receipt },  (Build 68, BB-2026-11-03-expert-ce) newest
+//     expert_ce:       { last_receipt, last_run, picked, finished, fold_done },
+//                                       last_receipt (Build 68, BB-2026-11-03-expert-ce) newest
 //                                       notes.created_at on project slug 'expert-bench' whose
 //                                       tags contain 'expert-ce' AND 'ce-receipt' and NOT
-//                                       'ce-attempt' (a receipt that read more than 0 items)
+//                                       'ce-attempt' (a receipt that read more than 0 items).
+//                                       The rest (BB-2026-12-22-truthful-lights) judge the newest
+//                                       'ce-run' note at least 6 hours old: when it was filed, how
+//                                       many experts it picked, how many of those filed a receipt
+//                                       before the next run note, and whether the fold was done
+//                                       within 24 hours. All four null when the run note can't be
+//                                       read (lib/heartbeat-notes.ts).
 //     step_in_scorer:  { last_receipt },  (Build 74, BB-2026-11-09-step-in-scorer) newest
 //                                       notes.created_at on project slug 'total-harness' whose
 //                                       tags contain 'step-in-receipt' and NOT 'step-in-attempt'
 //                                       (a receipt that read more than 0 chats)
-//     video_reader:    { last_run } }   (BB-2026-11-23-stack-fix-video-reader) newest
+//     video_reader:    { last_run },    (BB-2026-11-23-stack-fix-video-reader) newest
 //                                       notes.created_at on project slug 'world-graph' whose
 //                                       tags are exactly ['video-reader'] — the run note the
 //                                       Video Reader writes every night, quiet nights included.
 //                                       Exact, so a build's session log that also carries the
 //                                       tag (with session-log and others) never counts.
+//     post_reader:     { last_run },    (BB-2026-12-22-truthful-lights) the same for the Post
+//                                       Reader: tags exactly ['post-reader'].
+//     rulings:         { counted_at, open_over_7_days, never_checked } }
+//                                       (BB-2026-12-22-truthful-lights) newest 'landing-count' note
+//                                       on 'total-harness', written by the night run (agent-library
+//                                       skills/night-run step 6b (a2)). All null when it can't be read.
 //
 // A missing value is null, never omitted. On a database error: 200 with ok:false,
 // db_ok:false and a short error string (no stack trace).
 
 import type { IncomingMessage, ServerResponse } from 'http';
 import { getSupabase } from '../lib/supabase';
+import { expertRun, rulingsFrom, runToJudge, type ExpertRun, type NoteRow } from '../lib/heartbeat-notes';
 
 const RESULT_WORDS = new Set(['built', 'skipped', 'stuck', 'deploy-red', 'interrupted', 'night-start']);
 
 const EXPERT_CE_PROJECT_SLUG = 'expert-bench';
 const STEP_IN_PROJECT_SLUG = 'total-harness';
 const VIDEO_READER_PROJECT_SLUG = 'world-graph';
+const POST_READER_PROJECT_SLUG = 'world-graph';
+const RULINGS_PROJECT_SLUG = 'total-harness';
 
 function iso(v: unknown): string | null {
   if (typeof v !== 'string' || v.length === 0) return null;
@@ -107,6 +123,49 @@ function newestVideoReaderRun(): Promise<Record<string, any> | null> {
   return newestTaggedNote(VIDEO_READER_PROJECT_SLUG, ['video-reader'], 'session-log', true);
 }
 
+// Newest Post Reader run note on the world-graph project: tags exactly ['post-reader'].
+function newestPostReaderRun(): Promise<Record<string, any> | null> {
+  return newestTaggedNote(POST_READER_PROJECT_SLUG, ['post-reader'], 'session-log', true);
+}
+
+// Notes on one project carrying every tag in `withTags` (session logs left out), newest first.
+async function taggedNotes(
+  projectSlug: string,
+  withTags: string[],
+  columns: string,
+  limit: number,
+  after?: string
+): Promise<NoteRow[]> {
+  const sb = getSupabase();
+  const proj = await sb.from('projects').select('id').eq('slug', projectSlug).limit(1);
+  if (proj.error) throw new Error('projects: ' + proj.error.message);
+  const projectId = proj.data && proj.data.length > 0 ? (proj.data[0] as any).id : null;
+  if (!projectId) return [];
+  let q: any = sb
+    .from('notes')
+    .select(columns)
+    .eq('project_id', projectId)
+    .contains('tags', withTags)
+    .not('tags', 'cs', '{session-log}');
+  if (after) q = q.gt('created_at', after);
+  const { data, error } = await q.order('created_at', { ascending: false, nullsFirst: false }).limit(limit);
+  if (error) throw new Error('notes: ' + error.message);
+  return (data ?? []) as NoteRow[];
+}
+
+// How the last settled Sunday run went (counts, a time and a yes/no; lib/heartbeat-notes.ts).
+async function lastExpertRun(now: number): Promise<ExpertRun> {
+  const runs = await taggedNotes(EXPERT_CE_PROJECT_SLUG, ['expert-ce', 'ce-run'], 'created_at, content', 10);
+  const judged = runToJudge(runs, now);
+  if (!judged) return expertRun([], [], [], now);
+  const after = judged.run.created_at;
+  const [receipts, folds] = await Promise.all([
+    taggedNotes(EXPERT_CE_PROJECT_SLUG, ['expert-ce', 'ce-receipt'], 'created_at, tags', 1000, after),
+    taggedNotes(EXPERT_CE_PROJECT_SLUG, ['expert-ce', 'ce-fold'], 'created_at, content', 50, after),
+  ]);
+  return expertRun(runs, receipts, folds, now);
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store');
@@ -121,7 +180,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const checkedAt = new Date().toISOString();
   try {
-    const [inspector, repairerCp, repairerNote, night, ceReceipt, stepInReceipt, videoReaderRun] = await Promise.all([
+    const [inspector, repairerCp, repairerNote, night, ceReceipt, stepInReceipt, videoReaderRun, ceRun, postReaderRun, landingCount] = await Promise.all([
       newest('punch_checkpoints', 'created_at', ['agent', 'inspector']),
       newest('punch_checkpoints', 'created_at', ['agent', 'repairer']),
       newest('punch_item_notes', 'created_at', ['author', 'repairer']),
@@ -129,6 +188,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       newestExpertCeReceipt(),
       newestStepInReceipt(),
       newestVideoReaderRun(),
+      lastExpertRun(Date.parse(checkedAt)),
+      newestPostReaderRun(),
+      taggedNotes(RULINGS_PROJECT_SLUG, ['landing-count'], 'created_at, content', 1),
     ]);
     const lastResult = night && typeof night.result === 'string' && RESULT_WORDS.has(night.result) ? night.result : null;
     const body = {
@@ -138,9 +200,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       rules_inspector: { last_walk: iso(inspector?.created_at) },
       rules_repairer: { last_run: later(iso(repairerCp?.created_at), iso(repairerNote?.created_at)) },
       night_runner: { last_night: iso(night?.created_at), last_result: lastResult },
-      expert_ce: { last_receipt: iso(ceReceipt?.created_at) },
+      expert_ce: { last_receipt: iso(ceReceipt?.created_at), ...ceRun },
       step_in_scorer: { last_receipt: iso(stepInReceipt?.created_at) },
       video_reader: { last_run: iso(videoReaderRun?.created_at) },
+      post_reader: { last_run: iso(postReaderRun?.created_at) },
+      rulings: rulingsFrom(landingCount[0]),
     };
     res.statusCode = 200;
     res.end(req.method === 'HEAD' ? undefined : JSON.stringify(body));
@@ -154,9 +218,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       rules_inspector: { last_walk: null },
       rules_repairer: { last_run: null },
       night_runner: { last_night: null, last_result: null },
-      expert_ce: { last_receipt: null },
+      expert_ce: { last_receipt: null, ...expertRun([], [], [], 0) },
       step_in_scorer: { last_receipt: null },
       video_reader: { last_run: null },
+      post_reader: { last_run: null },
+      rulings: rulingsFrom(null),
     };
     res.statusCode = 200;
     res.end(req.method === 'HEAD' ? undefined : JSON.stringify(body));
