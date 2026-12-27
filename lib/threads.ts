@@ -341,29 +341,158 @@ export async function closeThread(supabase: SupabaseClient, args: Args): Promise
   return JSON.stringify({ result: status, thread: data }, null, 2);
 }
 
+// One card's project, and nothing else. moved_at stays (the database moves it only when
+// next_step or waiting_on changes). Nothing records who set a project, so any existing
+// one counts as Charles's and is replaced only with a reason.
+export async function setCardProject(supabase: SupabaseClient, args: Args): Promise<string> {
+  const thread_key = reqText(args, 'thread_key');
+  const project = reqText(args, 'project');
+  const replace_reason = typeof args.replace_reason === 'string' ? args.replace_reason.trim() : '';
+
+  const { data: existing, error: readErr } = await supabase
+    .from('open_threads')
+    .select('id, project')
+    .eq('thread_key', thread_key)
+    .maybeSingle();
+  if (readErr) throw new Error(plainDbError(readErr.message));
+  if (!existing) throw new Error(`No card with key "${thread_key}". Use list_open_threads to see the keys.`);
+
+  const previous: string | null = existing.project ?? null;
+  if (previous === project) {
+    return JSON.stringify({ result: 'unchanged', thread_key, previous, project }, null, 2);
+  }
+  if (previous && !replace_reason) {
+    throw new Error(
+      `This card is already in the project "${previous}", which may be Charles's own choice. Nothing was changed. To move it, pass replace_reason: what about the work changed.`
+    );
+  }
+
+  // Write only if the project is still the one just read, so a change Charles makes meanwhile is kept.
+  const update = supabase.from('open_threads').update({ project }).eq('id', existing.id);
+  const { data, error } = await (previous === null ? update.is('project', null) : update.eq('project', previous))
+    .select('thread_key, project, moved_at')
+    .maybeSingle();
+  if (error) throw new Error(plainDbError(error.message));
+  if (!data) throw new Error("This card's project was changed by someone else just now. Nothing was written; read the card again.");
+  const out: Record<string, any> = { result: 'set', thread_key, previous, project: data.project, moved_at: data.moved_at };
+  if (previous && replace_reason) out.replace_reason = replace_reason;
+  return JSON.stringify(out, null, 2);
+}
+
+const VIEWS = ['short', 'full'] as const;
+export const THREAD_KEYS_MAX = 50;
+
+// undefined, null and '' all mean "not asked for".
+function given(v: unknown): boolean {
+  return v !== undefined && v !== null && v !== '';
+}
+
+function readThreadKeys(input: unknown): string[] | undefined {
+  const raw = maybeJson(input);
+  if (!given(raw)) return undefined;
+  if (!Array.isArray(raw) || raw.some((k) => typeof k !== 'string' || k.trim().length === 0)) {
+    throw new Error('thread_keys must be a list of card keys, e.g. ["chat:garden-shed"].');
+  }
+  const keys = [...new Set(raw.map((k: string) => k.trim()))];
+  if (keys.length === 0) throw new Error('thread_keys is empty: name at least one card, or leave it out.');
+  if (keys.length > THREAD_KEYS_MAX) {
+    throw new Error(`thread_keys takes ${THREAD_KEYS_MAX} cards at most; you sent ${keys.length}.`);
+  }
+  return keys;
+}
+
+function readMovedSince(raw: unknown): string | undefined {
+  if (!given(raw)) return undefined;
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(raw.trim()) || isNaN(Date.parse(raw.trim()))) {
+    throw new Error('moved_since must be a date or an ISO date-time, e.g. 2026-12-25 or 2026-12-25T18:00:00Z.');
+  }
+  return new Date(raw.trim()).toISOString();
+}
+
 export async function listOpenThreads(supabase: SupabaseClient, args: Args): Promise<string> {
   // Optional waiting_on filter (BB-2026-11-27-adv-106-waiting-on-filter): only cards
   // waiting on that party. Absent (undefined, null or empty) means no filter, as before.
-  const waiting_on =
-    args.waiting_on === undefined || args.waiting_on === null || args.waiting_on === ''
-      ? undefined
-      : args.waiting_on;
+  const waiting_on = given(args.waiting_on) ? args.waiting_on : undefined;
   if (waiting_on !== undefined && !(WAITING_ON as readonly string[]).includes(waiting_on)) {
     throw new Error(`waiting_on must be one of: ${WAITING_ON.join(', ')}.`);
   }
+  // Options added by BB-2026-12-22-short-card-list. With none of them the reply is
+  // exactly what it was before they existed.
+  const view = given(args.view) ? args.view : undefined;
+  if (view !== undefined && !(VIEWS as readonly string[]).includes(view)) {
+    throw new Error(`view must be one of: ${VIEWS.join(', ')}.`);
+  }
+  const kind = given(args.kind) ? args.kind : undefined;
+  if (kind !== undefined && !(THREAD_KINDS as readonly string[]).includes(kind)) {
+    throw new Error(`kind must be one of: ${THREAD_KINDS.join(', ')}.`);
+  }
+  const moved_since = readMovedSince(args.moved_since);
+  const thread_keys = readThreadKeys(args.thread_keys);
+
+  // Named cards come back in full whatever their status; every other option is set aside, and said so.
+  if (thread_keys !== undefined) {
+    const { data, error } = await supabase
+      .from('open_threads')
+      .select(THREAD_COLUMNS)
+      .in('thread_key', thread_keys)
+      .order('opened_at', { ascending: true });
+    if (error) throw new Error(plainDbError(error.message));
+    const rows = data ?? [];
+    const found = new Set(rows.map((r) => r.thread_key));
+    const ignored = [
+      view === 'short' ? 'view' : '',
+      kind !== undefined ? 'kind' : '',
+      moved_since !== undefined ? 'moved_since' : '',
+      waiting_on !== undefined ? 'waiting_on' : '',
+    ].filter((n) => n !== '');
+    return JSON.stringify(
+      {
+        count: rows.length,
+        order: 'oldest opened first',
+        view: 'full',
+        filters: { thread_keys },
+        ...(ignored.length > 0 ? { ignored } : {}),
+        not_found: thread_keys.filter((k) => !found.has(k)),
+        threads: rows,
+      },
+      null,
+      2
+    );
+  }
+
   let q = supabase.from('open_threads').select(THREAD_COLUMNS).order('opened_at', { ascending: true });
   if (args.include_closed !== true) q = q.eq('status', 'open');
   if (waiting_on !== undefined) q = q.eq('waiting_on', waiting_on);
+  if (kind !== undefined) q = q.eq('kind', kind);
+  if (moved_since !== undefined) q = q.gte('moved_at', moved_since);
   const { data, error } = await q;
   if (error) throw new Error(plainDbError(error.message));
   const rows = data ?? [];
-  return JSON.stringify(
-    {
-      count: rows.length,
-      order: 'oldest opened first',
-      threads: rows,
-    },
-    null,
-    2
-  );
+
+  if (view === undefined && kind === undefined && moved_since === undefined) {
+    return JSON.stringify(
+      {
+        count: rows.length,
+        order: 'oldest opened first',
+        threads: rows,
+      },
+      null,
+      2
+    );
+  }
+
+  const filters: Record<string, any> = {};
+  if (args.include_closed === true) filters.include_closed = true;
+  if (waiting_on !== undefined) filters.waiting_on = waiting_on;
+  if (kind !== undefined) filters.kind = kind;
+  if (moved_since !== undefined) filters.moved_since = moved_since;
+  const reply = {
+    count: rows.length,
+    order: 'oldest opened first',
+    view: view ?? 'full',
+    ...(Object.keys(filters).length > 0 ? { filters } : {}),
+    threads: view === 'short' ? rows.map(shortCard) : rows,
+  };
+  // The short view carries no indentation: it is read to find a card, and the spaces cost.
+  return view === 'short' ? JSON.stringify(reply) : JSON.stringify(reply, null, 2);
 }
