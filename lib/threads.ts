@@ -15,12 +15,18 @@
 // (never dropped), and reopening: a chat check-in on a done/dropped card opens it
 // again (Charles picked the chat back up); a job check-in never does.
 //
-// project and campaign are Charles's fields, set only on cbrain's Dev tab.
-// No tool here writes them. checkin still accepts project_label so older chats
-// don't error, but ignores it.
+// project is set by Charles on cbrain's Dev tab, and by the Chief Engineer through
+// set_card_project, which never replaces an existing project without a reason
+// (Charles, 2026-11-25: "One of the tasks for the super is to organize cards into
+// projects"). campaign is Charles's alone: no tool writes it. checkin still accepts
+// project_label so older chats don't error, but ignores it.
+//
+// Reading (BB-2026-12-22-short-card-list): listOpenThreads has a short view for
+// finding a card (lib/threads-view.ts) and thread_keys for opening cards in full.
 
 import { SupabaseClient } from '@supabase/supabase-js';
 import { plainDbError } from './overnight';
+import { shortCard } from './threads-view';
 
 type Args = Record<string, any>;
 
