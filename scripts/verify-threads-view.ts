@@ -50,6 +50,10 @@ assert.deepEqual(Object.entries(shortCard(full)), [
 // The card passed in is not changed.
 assert.equal(JSON.stringify(full), before);
 
+// Only a closed card shows its status.
+assert.equal('status' in shortCard(full), false);
+assert.equal(shortCard({ ...full, status: 'done' }).status, 'done');
+
 // Null and empty fields are left out, never sent as null.
 const bare = shortCard({ ...full, project: null, checked_at: null, context: null, chats: [] });
 for (const k of ['project', 'checked_at', 'verdict', 'chat_labels', 'next_step_cut']) {
