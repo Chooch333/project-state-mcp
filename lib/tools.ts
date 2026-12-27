@@ -824,13 +824,30 @@ export const TOOLS = [
   },
   {
     name: 'list_open_threads',
-    description: 'Read the Next steps list (Build 44): every open card across all Claude projects, oldest opened first, with plain_name (the build, the card\'s title), project and campaign (set only by Charles on the Dev tab; no tool writes them), kind, next_step, waiting_on, links, chat_url, chats, context (checked status), checked_at, opened_at and moved_at. include_closed: true also returns done and dropped threads. waiting_on: only cards waiting on that party.',
+    description: 'Read the Next steps list (Build 44): every open card across all Claude projects, oldest opened first, with plain_name (the build, the card\'s title), project (set by Charles on the Dev tab, or by the Chief Engineer with set_card_project), campaign (Charles\'s alone; no tool writes it), kind, next_step, waiting_on, links, chat_url, chats, context (checked status), checked_at, opened_at and moved_at. include_closed: true also returns done and dropped threads. waiting_on: only cards waiting on that party. view "short": about a quarter of the size, for finding a card: next_step cut at 200 characters (next_step_cut: true when cut), each chat\'s label, no links or checked lines. Open the full card with thread_keys before acting on, quoting or closing it. thread_keys: those cards in full, open or closed, plus not_found; the other options are set aside. A reply that used one of view, kind, moved_since or thread_keys says so in view and filters; a reply with no view is the full list.',
     inputSchema: {
       type: 'object',
       properties: {
         include_closed: { type: 'boolean' },
         waiting_on: { type: 'string', enum: ['you', 'claude', 'a-build', 'nobody'] },
+        view: { type: 'string', enum: ['short', 'full'], description: 'Optional. short to find a card; full is the default.' },
+        kind: { type: 'string', enum: ['design-assist', 'build-chat', 'tech-discovery', 'tech-review', 'speed-run', 'block-chat', 'game-maker', 'plan-review', 'folder-chat', 'job', 'chat'], description: 'Optional: only cards of this kind.' },
+        moved_since: { type: 'string', description: 'Optional: only cards moved on or after this date or ISO date-time (a bare date is midnight UTC).' },
+        thread_keys: { type: 'array', items: { type: 'string' }, description: 'Optional: up to 50 card keys to open in full, whatever their status.' },
       },
+    },
+  },
+  {
+    name: 'set_card_project',
+    description: 'Set one Next steps card\'s project and nothing else: the card\'s words, date and history stay as they are. For the Chief Engineer, who sorts cards into projects (rule and project list: Chooch333/agent-library references/stack-work-moves.md, section 5). The name is not checked against a list here, so write it exactly as the list has it. A card already in a different project is refused, naming that project, unless replace_reason says what about the work changed: an existing project may be Charles\'s own choice. The reason is returned, not stored. An unknown card is refused; the same project again writes nothing. Returns previous and project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        thread_key: { type: 'string', description: 'The card\'s key, from list_open_threads.' },
+        project: { type: 'string', description: 'The project\'s name, exactly as the project list has it.' },
+        replace_reason: { type: 'string', description: 'Only when the card already has a different project: what about the work changed.' },
+      },
+      required: ['thread_key', 'project'],
     },
   },
 ] as const;
