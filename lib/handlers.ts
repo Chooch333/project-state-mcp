@@ -166,6 +166,8 @@ export async function callTool(name: string, args: Args): Promise<string> {
       return checkin(supabase, args);
     case 'close_thread':
       return closeThread(supabase, args);
+    case 'set_card_project':
+      return setCardProject(supabase, args);
     case 'list_open_threads':
       return listOpenThreads(supabase, args);
     default:
