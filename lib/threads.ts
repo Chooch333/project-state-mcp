@@ -194,7 +194,7 @@ export async function checkin(supabase: SupabaseClient, args: Args): Promise<str
   if (!(THREAD_KINDS as readonly string[]).includes(kind)) {
     throw new Error(`kind must be one of: ${THREAD_KINDS.join(', ')}.`);
   }
-  // project_label is accepted (older chats still send it) but ignored: projects are Charles's.
+  // project_label is accepted (older chats still send it) but ignored: set_card_project sets a project.
   const plain_name = reqText(args, 'plain_name');
   const next_step = reqText(args, 'next_step');
   const waiting_on = reqText(args, 'waiting_on');
