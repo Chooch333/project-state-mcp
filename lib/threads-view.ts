@@ -28,6 +28,7 @@ export function shortCard(row: Record<string, any>): Record<string, any> {
     project: row.project,
     kind: row.kind,
     waiting_on: row.waiting_on,
+    status: row.status !== 'open' ? row.status : undefined,
     next_step: shown,
     next_step_cut: shown !== nextStep ? true : undefined,
     opened_at: row.opened_at,
